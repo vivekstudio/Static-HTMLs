@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "links": [
+    { "name": "Self", "note": "This page.", "url": "#", "group": "Links", "newTab": false },
+    { "name": "FHB Planner", "note": "Victorian first home buyer planner", "url": "./vic-fhb-calculator.html", "group": "Links", "newTab": false }
+  ]
+}

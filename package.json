@@ -1,0 +1,10 @@
+{
+  "name": "static-htmls",
+  "private": true,
+  "description": "Single-file HTML tools and the static serves launcher page.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 -m http.server 8000"
+  },
+  "engines": { "node": ">=20" }
+}
