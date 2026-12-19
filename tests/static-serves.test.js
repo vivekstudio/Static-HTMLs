@@ -87,3 +87,44 @@ test("exportData round-trips through normalise", () => {
   assert.equal(data.version, 1);
   assert.deepEqual(S.normalise(data), links);
 });
+
+test("matches searches name, description, address and group, every word", () => {
+  const l = S.clean({ name: "FHB Planner", note: "Victorian first home buyer planner", url: "./vic-fhb-calculator.html", group: "Tools" });
+  assert.equal(S.matches(l, ""), true);
+  assert.equal(S.matches(l, "planner"), true);
+  assert.equal(S.matches(l, "FHB plan"), true);
+  assert.equal(S.matches(l, "calculator"), true);
+  assert.equal(S.matches(l, "tools"), true);
+  assert.equal(S.matches(l, "planner jellyfin"), false);
+  assert.equal(S.filterLinks([l, S.clean({ name: "Jellyfin" })], "jelly").length, 1);
+});
+
+test("pagePath returns only internal pages worth checking", () => {
+  assert.equal(S.pagePath("./a.html#top"), "./a.html");
+  assert.equal(S.pagePath("/b.html?x=1"), "/b.html");
+  assert.equal(S.pagePath("#"), null);
+  assert.equal(S.pagePath("#section"), null);
+  assert.equal(S.pagePath("example.com"), null);
+  assert.equal(S.pagePath("./"), null);
+  assert.equal(S.pagePath(""), null);
+});
+
+test("checkAddress flags bad addresses as you type", () => {
+  assert.equal(S.checkAddress("").ok, false);
+  assert.match(S.checkAddress("media.example .com").text, /can.t have spaces/);
+  assert.match(S.checkAddress("javascript:alert(1)").text, /aren.t allowed/);
+  assert.equal(S.checkAddress("localhost").ok, false);
+  assert.deepEqual(S.checkAddress("#"), { ok: true, text: "Links to this page" });
+  assert.deepEqual(S.checkAddress("./a.html"), { ok: true, text: "Page in this site" });
+  assert.deepEqual(S.checkAddress("https://example.com/"), { ok: true, text: "Opens example.com" });
+  assert.equal(S.checkAddress("http://localhost:8096").ok, true);
+});
+
+test("move shifts one item and leaves the original list alone", () => {
+  const list = ["a", "b", "c", "d"];
+  assert.deepEqual(S.move(list, 0, 2), ["b", "c", "a", "d"]);
+  assert.deepEqual(S.move(list, 3, 0), ["d", "a", "b", "c"]);
+  assert.deepEqual(S.move(list, 1, 99), ["a", "c", "d", "b"]);
+  assert.deepEqual(S.move(list, 9, 0), list);
+  assert.deepEqual(list, ["a", "b", "c", "d"]);
+});

@@ -292,6 +292,40 @@
   .rates td{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.8rem;}
   a{color:var(--accent);}
   footer{margin-top:26px;font-size:0.78rem;color:var(--ink-3);text-align:center;line-height:1.6;}
+
+  /* ---- improvements: notices, warnings, share, print ---- */
+  .notice{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 14px;margin-top:16px;padding:12px 14px;
+    border-radius:var(--radius);background:var(--warn-soft);color:var(--ink);
+    border:1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:0.9rem;line-height:1.45;}
+  .notice[hidden]{display:none;}
+  .notice .notice-text{flex:1 1 280px;}
+  .notice strong{display:block;color:var(--warn);}
+  .notice.info{background:var(--accent-soft);border-color:color-mix(in srgb, var(--accent) 30%, transparent);}
+  .notice.info strong{color:var(--accent);}
+  .notice .mini{min-height:36px;}
+  .bar-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:relative;}
+  .mini.icon{display:inline-flex;align-items:center;gap:6px;}
+  #shareNote{flex:1 1 100%;font-size:0.8rem;color:var(--ink-2);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;text-align:right;}
+  .field-msg{margin:0;font-size:0.8rem;line-height:1.35;color:var(--warn);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;}
+  .field-msg[hidden]{display:none;}
+  input[aria-invalid="true"]{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn);}
+  .big.held{color:var(--ink-3);}
+
+  @media print{
+    @page{size:A4;margin:14mm;}
+    :root, :root:not([data-theme="light"]), :root[data-theme="dark"]{
+      --bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--ink-2:#333;--ink-3:#555;--line:#bbb;
+      --accent:#1f5f4f;--accent-soft:#eef5f1;--warn:#7a4f0e;--warn-soft:#fff;
+    }
+    body{background:#fff;font-size:11pt;}
+    #settingsBar,#settingsPanel,#tabs,#rateNotice,#sharedBar,.notice .mini,button,input[type=range],.scale{display:none !important;}
+    .segmented{display:none !important;}
+    input[type=number],select{border:none;background:none;padding:0;appearance:none;-webkit-appearance:none;}
+    section{break-inside:avoid;page-break-inside:avoid;}
+    a{color:inherit;text-decoration:none;}
+    .scroller{overflow:visible;}
+  }
 </style>
 </head>
 <body>
@@ -303,9 +337,31 @@
   <p class="stamp">Non-regional Victoria &middot; general rates current as at 10 July 2026</p>
 </header>
 
+<div class="notice" id="rateNotice" role="note" hidden>
+  <div class="notice-text">
+    <strong>These duty rates are more than a year old</strong>
+    They were current on <span id="ratesAsAtText">10 July 2026</span>. Check the State Revenue Office&rsquo;s current rates before you rely on these figures.
+  </div>
+  <button type="button" class="mini" id="btnRatesOk">Got it</button>
+</div>
+
+<div class="notice info" id="sharedBar" role="status" hidden>
+  <div class="notice-text">
+    <strong>You&rsquo;re looking at figures from a shared link</strong>
+    Your own saved figures haven&rsquo;t changed. Changes here aren&rsquo;t saved until you keep these figures.
+  </div>
+  <button type="button" class="mini strong" id="btnKeepShared">Keep these figures</button>
+  <button type="button" class="mini" id="btnLeaveShared">Back to my figures</button>
+</div>
+
 <div id="settingsBar">
   <span id="saveNote">Figures save automatically in this browser</span>
-  <button type="button" id="btnSettings" class="mini">Settings</button>
+  <div class="bar-actions">
+    <button type="button" id="btnShare" class="mini strong icon"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"></path><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"></path></svg>Copy link</button>
+    <button type="button" id="btnPrint" class="mini icon"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"></path><rect x="3" y="9" width="18" height="8" rx="2"></rect><path d="M7 14h10v7H7z"></path></svg>Print</button>
+    <button type="button" id="btnSettings" class="mini">Settings</button>
+    <span id="shareNote" role="status" aria-live="polite"></span>
+  </div>
 </div>
 
 <section id="settingsPanel" hidden>
@@ -1622,6 +1678,7 @@
 (function(){
   var $ = function(id){ return document.getElementById(id); };
   var KEY = "vicFhbPlanner.v1", timer = null, downloads = null;
+  var HASH = "figures=", shared = false;
 
   function note(el, t){ el.textContent = t; }
   function stamp(){
@@ -1650,6 +1707,7 @@
     if(!$("settingsPanel").hidden) fillBox();
   }
   function queueSave(e){
+    if(shared) return;
     if(e && e.target && e.target.closest && e.target.closest("#settingsPanel")) return;
     clearTimeout(timer); timer = setTimeout(save, 600);
   }
@@ -1723,8 +1781,81 @@
     location.reload();
   });
 
+  /* ---- share link: the figures travel in the address, after the # ---- */
+  function toB64Url(text){
+    var bytes = new TextEncoder().encode(text), bin = "";
+    for(var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function fromB64Url(str){
+    var b = str.replace(/-/g, "+").replace(/_/g, "/");
+    while(b.length % 4) b += "=";
+    var bin = atob(b), bytes = new Uint8Array(bin.length);
+    for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function shareLink(){
+    var st = snapshot(); delete st.savedAt;
+    return location.href.split("#")[0] + "#" + HASH + toB64Url(JSON.stringify(st));
+  }
+  function readShared(){
+    var h = location.hash.replace(/^#/, "");
+    if(h.indexOf(HASH) !== 0) return null;
+    return JSON.parse(fromB64Url(h.slice(HASH.length)));
+  }
+  function clearHash(){
+    try{ history.replaceState(null, "", location.href.split("#")[0]); }catch(e){ location.hash = ""; }
+  }
+
+  var shareTimer = null;
+  function shareSay(t){
+    note($("shareNote"), t);
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(function(){ note($("shareNote"), ""); }, 8000);
+  }
+
+  $("btnShare").addEventListener("click", function(){
+    var link = shareLink();
+    var done = function(){
+      $("btnShare").lastChild.textContent = "Copied";
+      setTimeout(function(){ $("btnShare").lastChild.textContent = "Copy link"; }, 2500);
+      shareSay("Link copied. It holds the figures on this page, so anyone you send it to sees them. Nothing is stored online.");
+    };
+    var fail = function(){
+      try{ history.replaceState(null, "", link); }catch(e){}
+      shareSay("Couldn\u2019t copy here. The link is now in the address bar, ready to copy.");
+    };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(link).then(done, fail);
+    } else { fail(); }
+  });
+
+  $("btnKeepShared").addEventListener("click", function(){
+    shared = false;
+    $("sharedBar").hidden = true;
+    clearHash();
+    save();
+  });
+  $("btnLeaveShared").addEventListener("click", function(){
+    clearHash();
+    location.reload();
+  });
+
   // restore on load
-  try{
+  var fromLink = null;
+  try{ fromLink = readShared(); }catch(e){ fromLink = null; }
+  if(fromLink){
+    try{
+      apply(fromLink);
+      shared = true;
+      $("sharedBar").hidden = false;
+      note($("saveNote"), "Showing figures from a shared link");
+    }catch(e){
+      clearHash();
+      shareSay("That shared link didn\u2019t hold planner figures, so your own figures are shown.");
+    }
+  }
+  if(!shared) try{
     var raw = localStorage.getItem(KEY);
     if(raw){
       apply(JSON.parse(raw));
@@ -1736,6 +1867,106 @@
   // downloads capability, when the page is published on claude.ai
   if(window.claude && typeof window.claude.use === "function"){
     window.claude.use("downloads").then(function(d){ downloads = d; }, function(){});
+  }
+})();
+</script>
+<script>
+/* ---- rate age notice, input checks, print, offline ---- */
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+
+  // Keep in step with the "current as at" line in the header.
+  var RATES_AS_AT = "2026-07-10";
+  var NOTICE_KEY = "vicFhbPlanner.ratesNotice";
+
+  function ratesAreOld(asAt, now){
+    var then = new Date(asAt + "T00:00:00");
+    return (now - then) > 365 * 24 * 60 * 60 * 1000;
+  }
+
+  if(ratesAreOld(RATES_AS_AT, new Date())){
+    var seen = null;
+    try{ seen = localStorage.getItem(NOTICE_KEY); }catch(e){}
+    if(seen !== RATES_AS_AT) $("rateNotice").hidden = false;
+  }
+  $("btnRatesOk").addEventListener("click", function(){
+    $("rateNotice").hidden = true;
+    try{ localStorage.setItem(NOTICE_KEY, RATES_AS_AT); }catch(e){}
+  });
+
+  // Number checks: say what's wrong instead of quietly using 0.
+  var PURCHASE = ["price", "land", "build", "ucVal", "misc", "miscb"];
+
+  function problem(input){
+    var raw = input.value;
+    var min = input.min === "" ? null : parseFloat(input.min);
+    var max = input.max === "" ? null : parseFloat(input.max);
+    var money = parseFloat(input.step) >= 100;
+    if(input.validity && input.validity.badInput) return "Use numbers only, such as " + (money ? "680000" : "6.5") + ".";
+    if(raw === "") return input.id === "price" ? "Enter the price to work out duty." : "Enter a number.";
+    var v = parseFloat(raw);
+    if(!isFinite(v)) return "Use numbers only.";
+    if(min !== null && v < min){
+      if(min === 0) return input.id === "price" ? "A price can\u2019t be negative. Duty is on hold until you fix it." : "This can\u2019t be negative.";
+      return "The lowest this takes is " + min + ".";
+    }
+    if(max !== null && v > max) return "The highest this takes is " + max + ".";
+    if(money && v > 20000000) return "That\u2019s over $20 million. Check for an extra zero.";
+    return "";
+  }
+
+  function visible(input){
+    var f = input.closest(".field");
+    return !(f && f.classList.contains("hidden")) && !input.closest("[hidden]");
+  }
+
+  var seq = 0;
+  function messageFor(input){
+    var id = input.getAttribute("aria-describedby") || ((input.id || ("num" + (++seq))) + "-msg");
+    var msg = document.getElementById(id);
+    if(!msg){
+      msg = document.createElement("p");
+      msg.className = "field-msg";
+      msg.id = id;
+      msg.setAttribute("aria-live", "polite");
+      input.insertAdjacentElement("afterend", msg);
+      input.setAttribute("aria-describedby", id);
+    }
+    return msg;
+  }
+
+  function checkAll(){
+    var held = false;
+    document.querySelectorAll('input[type="number"]').forEach(function(input){
+      var p = problem(input);
+      if(!p && !input.hasAttribute("aria-describedby")) return;
+      var msg = messageFor(input);
+      msg.textContent = p;
+      msg.hidden = !p;
+      input.setAttribute("aria-invalid", p ? "true" : "false");
+      if(p && PURCHASE.indexOf(input.id) !== -1 && visible(input)) held = true;
+    });
+    var big = $("dutyBig");
+    big.classList.toggle("held", held);
+    if(held){
+      big.textContent = "\u2014";
+      $("dutyLab").textContent = "shows once the purchase figures are fixed";
+      $("dutySaving").textContent = "";
+      $("dutyCalc").textContent = "";
+    }
+  }
+
+  var pending = null;
+  function later(){ clearTimeout(pending); pending = setTimeout(checkAll, 0); }
+  document.addEventListener("input", later);
+  document.addEventListener("change", later);
+  document.addEventListener("click", later);
+  later();
+
+  $("btnPrint").addEventListener("click", function(){ window.print(); });
+
+  if("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)){
+    navigator.serviceWorker.register("sw.js").catch(function(){});
   }
 })();
 </script>
