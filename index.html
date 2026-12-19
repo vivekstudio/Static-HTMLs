@@ -288,10 +288,12 @@
       <span id="status" role="status" aria-live="polite"></span>
     </div>
     <p class="hint">
-      Changes save to this browser as you type. Internal links start with a slash
-      (<code>/abc.html</code>); anything else is treated as external and gets
-      <code>https://</code> added if you leave it off. Group names decide the headings
-      and their order.
+      Changes save to this browser as you type. Internal links start with
+      <code>./</code> or a slash (<code>./abc.html</code>, <code>/abc.html</code>);
+      anything else is treated as external and gets <code>https://</code> added if you
+      leave it off. Group names decide the headings and their order. To share your
+      list with every browser, download the JSON and save it over
+      <code>links.json</code>.
     </p>
 
     <div id="rows"></div>
@@ -301,7 +303,7 @@
       <button class="btn quiet" id="export">Download JSON</button>
       <button class="btn quiet" id="import">Load JSON</button>
       <span class="spacer"></span>
-      <button class="btn quiet danger" id="reset">Reset to defaults</button>
+      <button class="btn quiet danger" id="reset">Reset to shared list</button>
     </div>
     <input type="file" id="file" accept="application/json,.json" hidden>
   </div>
@@ -309,20 +311,16 @@
   <!-- ===== tiles ===== -->
   <main id="board"></main>
 
-  <footer>Served as static files. Your links live in this browser only, unless you download them.</footer>
+  <footer>Served as static files. The list comes from links.json; edits in Settings stay in this browser until you save them there.</footer>
 
 </div>
 
+<script src="static-serves.js"></script>
 <script>
 (function () {
   "use strict";
 
-  var KEY = "static-serves.v1";
-
-  var DEFAULTS = [
-    { name: "Self", note: "This page.", url: "#", group: "Links", newTab: false },
-    { name: "FHB Planner", note: "Victorian first home buyer planner", url: "/vic-duty-htb-calculator.html", group: "Links", newTab: false }
-  ];
+  var S = window.StaticServes;
 
   var board   = document.getElementById("board");
   var rowsEl  = document.getElementById("rows");
@@ -331,44 +329,49 @@
   var statusEl = document.getElementById("status");
   var fileEl  = document.getElementById("file");
 
-  var links = load();
+  /* The shared list from links.json, once fetched. Until then (or if the
+   * fetch fails, as it does when the page is opened from disk) the built-in
+   * fallback stands in for it. */
+  var shared = S.fallback();
+  var links = loadLocal() || shared.map(S.clean);
 
   /* ---------- storage ---------- */
 
-  function clean(item) {
-    item = item || {};
-    return {
-      name:   String(item.name || ""),
-      note:   String(item.note || ""),
-      url:    String(item.url || ""),
-      group:  String(item.group || "Links"),
-      newTab: item.newTab === true
-    };
-  }
-
-  function normalise(data) {
-    var list = Array.isArray(data) ? data : (data && Array.isArray(data.links) ? data.links : null);
-    if (!list) throw new Error("no links array");
-    return list.map(clean);
-  }
-
-  function load() {
+  /* Links edited in Settings live in this browser and win over links.json. */
+  function loadLocal() {
     try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return DEFAULTS.map(clean);
-      return normalise(JSON.parse(raw));
+      var raw = localStorage.getItem(S.STORAGE_KEY);
+      return raw ? S.normalise(JSON.parse(raw)) : null;
     } catch (e) {
-      return DEFAULTS.map(clean);
+      return null;
     }
   }
 
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ version: 1, links: links }));
+      localStorage.setItem(S.STORAGE_KEY, JSON.stringify(S.exportData(links)));
       say("Saved to this browser");
     } catch (e) {
       say("This browser is blocking storage, so changes will not survive a reload. Download the JSON to keep them.", "warn");
     }
+  }
+
+  function loadShared() {
+    if (!window.fetch) return;
+    fetch(S.LINKS_FILE, { cache: "no-cache" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        shared = S.normalise(data);
+        if (!loadLocal()) {
+          links = shared.map(S.clean);
+          renderBoard();
+          if (!panel.hasAttribute("hidden")) renderRows();
+        }
+      })
+      .catch(function () { /* keep the built-in fallback */ });
   }
 
   var sayTimer;
@@ -379,30 +382,16 @@
     if (tone !== "warn") sayTimer = setTimeout(function () { statusEl.textContent = ""; }, 2500);
   }
 
-  /* ---------- link helpers ---------- */
-
-  function href(url) {
-    var u = url.trim();
-    if (!u) return "#";
-    if (u.charAt(0) === "/" || u.charAt(0) === "#" || /^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
-    return "https://" + u;
-  }
-
-  function label(url) {
-    var u = url.trim();
-    if (!u) return "—";
-    if (u.charAt(0) === "/") return u;
-    return u.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/$/, "");
-  }
+  var href = S.href, label = S.label;
 
   /* ---------- render tiles ---------- */
 
   function renderBoard() {
     board.textContent = "";
 
-    var usable = links.filter(function (l) { return l.name.trim() || l.url.trim(); });
+    var groups = S.group(links);
 
-    if (!usable.length) {
+    if (!groups.length) {
       var empty = document.createElement("p");
       empty.className = "empty";
       empty.textContent = "No links yet. Open settings and add the first one.";
@@ -410,23 +399,16 @@
       return;
     }
 
-    var order = [], byGroup = {};
-    usable.forEach(function (l) {
-      var g = l.group.trim() || "Links";
-      if (!byGroup[g]) { byGroup[g] = []; order.push(g); }
-      byGroup[g].push(l);
-    });
-
-    order.forEach(function (g) {
+    groups.forEach(function (g) {
       var section = document.createElement("section");
       var h2 = document.createElement("h2");
-      h2.textContent = g;
+      h2.textContent = g.name;
       section.appendChild(h2);
 
       var grid = document.createElement("div");
       grid.className = "grid";
 
-      byGroup[g].forEach(function (l) {
+      g.links.forEach(function (l) {
         var a = document.createElement("a");
         a.className = "tile";
         a.href = href(l.url);
@@ -546,7 +528,7 @@
 
   document.getElementById("add").addEventListener("click", function () {
     var lastGroup = links.length ? links[links.length - 1].group : "On this server";
-    links.push(clean({ name: "", note: "", url: "", group: lastGroup, newTab: false }));
+    links.push(S.clean({ name: "", note: "", url: "", group: lastGroup, newTab: false }));
     commit();
     renderRows();
     var inputs = rowsEl.querySelectorAll(".row:last-of-type input[type=text]");
@@ -554,7 +536,7 @@
   });
 
   document.getElementById("export").addEventListener("click", function () {
-    var blob = new Blob([JSON.stringify({ version: 1, links: links }, null, 2)], { type: "application/json" });
+    var blob = new Blob([JSON.stringify(S.exportData(links), null, 2)], { type: "application/json" });
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url;
@@ -574,7 +556,7 @@
     var reader = new FileReader();
     reader.onload = function () {
       try {
-        links = normalise(JSON.parse(String(reader.result)));
+        links = S.normalise(JSON.parse(String(reader.result)));
         commit();
         renderRows();
         say("Loaded " + links.length + " links from " + file.name);
@@ -588,11 +570,12 @@
   });
 
   document.getElementById("reset").addEventListener("click", function () {
-    if (!confirm("Replace your links with the built-in defaults? Download the JSON first if you want to keep them.")) return;
-    links = DEFAULTS.map(clean);
-    commit();
+    if (!confirm("Drop the changes made in this browser and go back to the shared list? Download the JSON first if you want to keep them.")) return;
+    try { localStorage.removeItem(S.STORAGE_KEY); } catch (e) {}
+    links = shared.map(S.clean);
+    renderBoard();
     renderRows();
-    say("Back to defaults");
+    say("Back to the shared list");
   });
 
   toggle.addEventListener("click", function () {
@@ -613,6 +596,7 @@
   });
 
   renderBoard();
+  loadShared();
 })();
 </script>
 </body>
