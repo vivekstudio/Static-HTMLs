@@ -45,7 +45,19 @@ test("every internal link in links.json points at a file in the repo", () => {
 
 test("every page except index.html is listed in links.json", () => {
   const listed = new Set(links.filter((l) => S.isInternal(l.url)).map((l) => internalTarget(l.url)));
-  for (const page of pages) {
+  test("the offline cache lists files that exist, every page included", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
+  const list = JSON.parse(sw.match(/var FILES = (\[[\s\S]*?\]);/)[1].replace(/'/g, '"'));
+  for (const f of list) {
+    if (f === "./") continue;
+    assert.ok(fs.existsSync(path.join(ROOT, f.replace(/^\.\//, ""))), `sw.js caches missing ${f}`);
+  }
+  for (const page of pages) assert.ok(list.includes("./" + page), `sw.js doesn't cache ${page}`);
+  assert.ok(list.includes("./links.json"));
+  assert.ok(list.includes("./static-serves.js"));
+});
+
+for (const page of pages) {
     if (page === "index.html") continue;
     assert.ok(listed.has(page), `${page} is not in links.json`);
   }
@@ -53,6 +65,18 @@ test("every page except index.html is listed in links.json", () => {
 
 test("the built-in fallback matches links.json", () => {
   assert.deepEqual(S.fallback(), links);
+});
+
+test("the offline cache lists files that exist, every page included", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
+  const list = JSON.parse(sw.match(/var FILES = (\[[\s\S]*?\]);/)[1].replace(/'/g, '"'));
+  for (const f of list) {
+    if (f === "./") continue;
+    assert.ok(fs.existsSync(path.join(ROOT, f.replace(/^\.\//, ""))), `sw.js caches missing ${f}`);
+  }
+  for (const page of pages) assert.ok(list.includes("./" + page), `sw.js doesn't cache ${page}`);
+  assert.ok(list.includes("./links.json"));
+  assert.ok(list.includes("./static-serves.js"));
 });
 
 for (const page of pages) {

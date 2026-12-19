@@ -92,6 +92,56 @@
     return order.map(function (g) { return { name: g, links: byGroup[g] }; });
   }
 
+  /* Search: does a link match what was typed? Name, description and
+   * address all count, case-insensitively, every word anywhere. */
+  function matches(link, query) {
+    var words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    var hay = (link.name + " " + link.note + " " + link.url + " " + link.group).toLowerCase();
+    return words.every(function (w) { return hay.indexOf(w) !== -1; });
+  }
+
+  function filterLinks(links, query) {
+    return links.filter(function (l) { return matches(l, query); });
+  }
+
+  /* The file an internal link points at, relative to the site, or null when
+   * there is nothing to check (#, external, empty). */
+  function pagePath(url) {
+    var u = String(url || "").trim();
+    if (!u || u.charAt(0) === "#" || !isInternal(u)) return null;
+    u = u.split("#")[0].split("?")[0];
+    if (!u || u === "/" || u === "./") return null;
+    return u;
+  }
+
+  /* Checks an address as it is typed. Returns { ok, text }. Whether an
+   * internal page exists is checked separately, by the page. */
+  function checkAddress(url) {
+    var u = String(url || "").trim();
+    if (!u) return { ok: false, text: "Add an address so the tile has somewhere to go." };
+    if (/\s/.test(u)) return { ok: false, text: "Addresses can\u2019t have spaces. Check \u201c" + u + "\u201d." };
+    if (BLOCKED_SCHEME.test(u.replace(/[\s\u0000-\u001f]/g, ""))) {
+      return { ok: false, text: "Script and data links aren\u2019t allowed, so this tile won\u2019t open." };
+    }
+    if (u === "#") return { ok: true, text: "Links to this page" };
+    if (u.charAt(0) === "#") return { ok: true, text: "Jumps to a spot on this page" };
+    if (isInternal(u)) return { ok: true, text: "Page in this site" };
+    if (!SCHEME.test(u) && u.indexOf(".") === -1) {
+      return { ok: false, text: "This doesn\u2019t look like an address. Internal pages start with ./ or /." };
+    }
+    return { ok: true, text: "Opens " + label(u) };
+  }
+
+  /* Moves one item in a list, returning a new list. */
+  function move(list, from, to) {
+    var out = list.slice();
+    if (from < 0 || from >= out.length) return out;
+    to = Math.max(0, Math.min(out.length - 1, to));
+    out.splice(to, 0, out.splice(from, 1)[0]);
+    return out;
+  }
+
   function exportData(links) {
     return { version: 1, links: links.map(clean) };
   }
@@ -108,6 +158,11 @@
     href: href,
     label: label,
     group: group,
+    matches: matches,
+    filterLinks: filterLinks,
+    pagePath: pagePath,
+    checkAddress: checkAddress,
+    move: move,
     exportData: exportData
   };
 });
